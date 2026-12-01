@@ -18,7 +18,16 @@
 
 # COMMAND ----------
 
+import os
+import sys
 import uuid
+
+# Local run: repo root on the path + local stand-ins for dbutils/spark
+REPO_PATH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_PATH not in sys.path:
+    sys.path.insert(0, REPO_PATH)
+from common.local_dbutils import dbutils, spark, display, BRONZE_ROOT  # noqa: E402
+from common.pg import upsert_df, table_count  # noqa: E402
 from pyspark.sql import functions as F, Window
 from pyspark.sql import types as T
 
@@ -177,17 +186,13 @@ def build_rejects(rejected, run_id):
 # COMMAND ----------
 
 def main():
-    from delta.tables import DeltaTable
-
     dbutils.widgets.text("run_id", "")
-    dbutils.widgets.text("storage", "stmaritimeks")
     dbutils.widgets.dropdown("dry_run", "true", ["true", "false"])
     run_id = dbutils.widgets.get("run_id") or str(uuid.uuid4())
-    storage = dbutils.widgets.get("storage")
-    dry_run = dbutils.widgets.get("dry_run") == "false"
+    dry_run = dbutils.widgets.get("dry_run") == "true"   # was == "false" (inverted)
 
     spark.conf.set("spark.sql.session.timeZone", "UTC")
-    path = f"abfss://bronze@{storage}.dfs.core.windows.net/gfw/events/gap/*/*/*.jsonl"
+    path = f"{BRONZE_ROOT}/gfw/events/gap/*/*/*.jsonl"
 
     lines = read_bronze(spark, path)
     rows_in = lines.count()
@@ -224,17 +229,13 @@ def main():
         display(silver.limit(10))
         return stats
 
-    (DeltaTable.forName(spark, "project_staging.stg_ais_gaps").alias("t")
-        .merge(silver.alias("s"), "t.event_id = s.event_id")
-        .whenMatchedUpdateAll().whenNotMatchedInsertAll().execute())
+    upsert_df(silver, "project_staging.stg_ais_gaps", key="event_id")
     if n_rej > 0:
-        (DeltaTable.forName(spark, "project_staging.stg_rejects").alias("t")
-            .merge(rejects.alias("s"), "t.reject_id = s.reject_id")
-            .whenMatchedUpdateAll().whenNotMatchedInsertAll().execute())
-    final = spark.table("project_staging.stg_ais_gaps").count()
+        upsert_df(rejects, "project_staging.stg_rejects", key="reject_id")
+    final = table_count("project_staging.stg_ais_gaps")
     print(f"\nWRITTEN. project_staging.stg_ais_gaps now has {final} rows.")
     return stats
 
 
-if "dbutils" in globals():      # runs in Databricks; skipped when imported for tests
+if __name__ == "__main__":      # runs as a script; skipped when imported for tests
     main()
