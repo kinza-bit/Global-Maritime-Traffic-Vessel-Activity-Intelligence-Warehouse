@@ -1,2 +1,6 @@
+# Local pipeline (VS Code + PostgreSQL). Needs Java 17 installed separately.
+pyspark>=4.0,<5
+psycopg2-binary>=2.9
 requests
 pyyaml
+ipykernel

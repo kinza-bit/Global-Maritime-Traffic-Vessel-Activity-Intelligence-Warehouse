@@ -5,9 +5,16 @@
 # validates, deduplicates and MERGEs. Set dry_run=true to skip all writes.
 
 from pyspark.sql import functions as F
-from delta.tables import DeltaTable
+import os
 import sys
 import uuid
+
+# Local run: repo root on the path + local stand-ins for dbutils/spark
+REPO_PATH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_PATH not in sys.path:
+    sys.path.insert(0, REPO_PATH)
+from common.local_dbutils import dbutils, spark, display, BRONZE_ROOT  # noqa: E402
+from common.pg import upsert_df, table_count  # noqa: E402
 
 # COMMAND ----------
 
@@ -21,21 +28,11 @@ DRY_RUN = dbutils.widgets.get("dry_run").strip().lower() == "true"
 RUN_ID = dbutils.widgets.get("run_id").strip() or str(uuid.uuid4())
 EXPECTED_UNIQUE = dbutils.widgets.get("expected_unique_ids").strip()
 
-REPO_PATH = (
-    "/Workspace/Users/urwaaa.04@gmail.com/"
-    "Global-Maritime-Traffic-Vessel-Activity-Intelligence-Warehouse"
-)
-if REPO_PATH not in sys.path:
-    sys.path.append(REPO_PATH)
-
 from schemas.silver_schemas import STG_VESSEL_EVENTS_SCHEMA
 from silver.transform_utils import add_audit_columns
 from silver.vessel_events_logic import transform_vessel_events
 
-BRONZE_BASE = (
-    "abfss://bronze@stmaritimeks.dfs.core.windows.net/"
-    "gfw/events"
-)
+BRONZE_BASE = f"{BRONZE_ROOT}/gfw/events"
 
 FISHING_PATH = f"{BRONZE_BASE}/fishing"
 LOITERING_PATH = f"{BRONZE_BASE}/loitering"
@@ -139,13 +136,7 @@ NEWER = (
 if DRY_RUN:
     print("DRY RUN: skipping MERGE into", TARGET_TABLE)
 else:
-    (
-        DeltaTable.forName(spark, TARGET_TABLE).alias("t")
-        .merge(silver.alias("s"), "t.event_id = s.event_id")
-        .whenMatchedUpdateAll(condition=NEWER)
-        .whenNotMatchedInsertAll()
-        .execute()
-    )
+    upsert_df(silver, TARGET_TABLE, key="event_id", only_if_newer="_bronze_ingest_ts")
     print("MERGE completed:", TARGET_TABLE)
 
 # COMMAND ----------
@@ -155,13 +146,7 @@ else:
 if DRY_RUN:
     print("DRY RUN: skipping MERGE into", REJECT_TABLE)
 else:
-    (
-        DeltaTable.forName(spark, REJECT_TABLE).alias("t")
-        .merge(rejects_for_table.alias("s"), "t.reject_id = s.reject_id")
-        .whenMatchedUpdateAll()
-        .whenNotMatchedInsertAll()
-        .execute()
-    )
+    upsert_df(rejects_for_table, REJECT_TABLE, key="reject_id")
     print("Reject MERGE completed:", REJECT_TABLE)
 
 # COMMAND ----------
@@ -184,5 +169,5 @@ for k, v in summary.items():
     print(f"{k}: {v}")
 
 if not DRY_RUN:
-    print("Target table count:", spark.table(TARGET_TABLE).count())
-    print("Reject table count:", spark.table(REJECT_TABLE).count())
+    print("Target table count:", table_count(TARGET_TABLE))
+    print("Reject table count:", table_count(REJECT_TABLE))

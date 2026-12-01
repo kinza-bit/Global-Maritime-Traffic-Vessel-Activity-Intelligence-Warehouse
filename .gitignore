@@ -6,3 +6,8 @@
 gfw_final/
 secrets*
 .databricks/
+# local data lake (raw API files)
+data/
+__pycache__/
+*.pyc
+.venv/
