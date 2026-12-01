@@ -4,17 +4,152 @@
 **Course:** DL3004 Data Warehousing & Business Intelligence Lab – Final Project
 **Domain:** Global Maritime Intelligence · **Source:** Global Fishing Watch (GFW) API v3
 
-| Member | Roll No | Role | Branch |
-|---|---|---|---|
-| Member 1 – ______________ | | Azure Infrastructure, Repository, Shared Code, `stg_ais_gaps` | `member1/azure-infra` |
-| Member 2 – ______________ | | API Integration & Bronze Layer, `stg_vessels` | `feature/bronze-ingestion` |
-| Member 3 – ______________ | | Silver Layer & Transformations | `member3/silver-transform` |
-| Member 4 – ______________ | | Data Quality, Audit, Orchestration, Testing | `member4/dq-orchestration` |
-
-> Team (from the proposal): Ibrahim Qaiser (24L-2513), Hafiza Syeda Urwa (24L-2561), Kinza Syed (24L-2427), Syeda Faryal Zehra (24L-2556). Decide together who is Member 1–4 and write the names above.
+| Member  | Role | Branch |
+|---|---|---|
+| Member 1 –  Kinza Syed (24L-2427)| Azure Infrastructure, Repository, Shared Code, `stg_ais_gaps` | `member1/azure-infra` |
+| Member 2 – Syeda Faryal Zehra (24L-2556)| API Integration & Bronze Layer, `stg_vessels` | `feature/bronze-ingestion` |
+| Member 3 – Hafiza Syeda Urwa (24L-2561)| Silver Layer & Transformations | `member3/silver-transform` |
+| Member 4 – Ibrahim Qaiser (24L-2513)| Data Quality, Audit, Orchestration, Testing | `member4/dq-orchestration` |
 
 > **Roadmap:** the chronological plan is in [`ROADMAP.md`](ROADMAP.md).
 
+
+```markdown
+## Local Setup & Running Guide (PostgreSQL + PySpark)
+
+### 1. Prerequisites
+Ensure the following tools are installed before running the pipeline:
+* **Python 3.10+** (Python 3.11 recommended)
+* **Java 17 (JDK)** with `JAVA_HOME` configured in your system environment variables
+* **Hadoop WinUtils (Windows only):**
+  * Create `C:\hadoop\bin` and place `winutils.exe` and `hadoop.dll` inside it.
+  * Set `HADOOP_HOME=C:\hadoop` and add `C:\hadoop\bin` to your system `Path`.
+* **PostgreSQL 15+ & pgAdmin 4:**
+  * Open **pgAdmin 4**, connect to your local server, and create a database named **`maritime_dwbi`**.
+
+---
+
+### 2. Clone Repository & Install Dependencies
+Open a terminal (e.g., VS Code PowerShell) and run:
+
+```powershell
+git clone <YOUR_REPO_URL>
+cd Global-Maritime-Warehouse-local
+git checkout migrate/local-postgres
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+```
+
+---
+
+### 3. Configure Environment Variables (`.env`)
+
+1. Create a local temp directory for Spark shuffle operations (prevents Windows temp-folder permission errors):
+```powershell
+mkdir C:\spark_tmp -Force
+
+```
+
+
+2. Copy the environment template to create your local `.env` file:
+```powershell
+copy .env.template .env
+
+```
+
+
+3. Open **`.env`** and configure your local credentials and paths:
+```env
+# PostgreSQL Connection
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=maritime_dwbi
+PGUSER=postgres
+PGPASSWORD=your_postgres_password
+
+# Global Fishing Watch API (required only when downloading fresh Bronze data)
+GFW_API_TOKEN=your_gfw_api_token
+
+# Windows Spark Temp Configuration
+SPARK_LOCAL_DIRS=C:/spark_tmp
+JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=C:/spark_tmp
+
+# Leave blank unless validating against a specific custom vessel ID list
+EXPECTED_UNIQUE_IDS=
+
+```
+
+
+
+---
+
+### 4. Verify Environment & Initialize Database Schemas
+
+Run the health check and schema setup commands:
+
+```powershell
+python run_pipeline.py check
+python run_pipeline.py setup
+
+```
+
+* `check` verifies Python, Java, Spark, `.env`, and PostgreSQL connectivity.
+* `setup` creates the `project_bronze`, `project_staging`, `project_dw`, `project_audit`, and `project_reporting` schemas along with all base tables in `maritime_dwbi`.
+
+---
+
+### 5. Execute the Data Pipeline
+
+#### Option A: Full Run (API Ingestion → Bronze → Silver → Gold)
+
+```powershell
+python run_pipeline.py bronze      # Downloads raw events & vessel enrichment from GFW API to data/bronze/
+python run_pipeline.py bronze-pg   # Loads raw JSONL files into project_bronze (JSONB tables)
+python run_pipeline.py silver      # Cleans & validates data via PySpark into project_staging
+python run_pipeline.py gold        # Populates star schema, runs DQ checks, builds views & logs audit metrics
+
+```
+
+#### Option B: Offline Run (If `data/bronze/` is already populated)
+
+```powershell
+python run_pipeline.py all
+
+```
+
+---
+
+### 6. CLI Command Reference
+
+| Command | Description |
+| --- | --- |
+| `python run_pipeline.py check` | Verify Java, Spark, `.env`, and PostgreSQL connection |
+| `python run_pipeline.py setup` | Create all PostgreSQL schemas and base tables (`00`–`02`) |
+| `python run_pipeline.py bronze` | Fetch initial events and vessel metadata from GFW API |
+| `python run_pipeline.py bronze-incremental` | Fetch incremental events and update vessel metadata |
+| `python run_pipeline.py bronze-pg` | Ingest local `data/bronze` JSONL files into `project_bronze` JSONB tables |
+| `python run_pipeline.py silver` | Transform Bronze data into `project_staging` (`--dry-run` supported) |
+| `python run_pipeline.py gold` | Load `project_dw` dimensions/facts, run DQ checks, refresh views, and log audit run |
+| `python run_pipeline.py all` | Run `setup`, `bronze-pg`, `silver`, and `gold` sequentially |
+
+---
+
+### 7. Inspecting Results in pgAdmin
+
+1. Open **pgAdmin 4** and refresh **`maritime_dwbi` → `Schemas**`.
+2. Query the analytical and OLAP suites in the **Query Tool**:
+* `sql/gold_postgres/08_analytical_queries.sql`
+* `sql/gold_postgres/09_olap_queries.sql`
+
+
+3. View execution history and row counts in `project_audit.pipeline_run_log`.
+
+```
+
+```
 ---
 
 ## Table of Contents
